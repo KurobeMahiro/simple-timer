@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>タイマー</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0f0f0f;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      color: #f0f0f0;
+    }
+
+    .container {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 40px;
+    }
+
+    .display {
+      font-size: clamp(60px, 15vw, 120px);
+      font-weight: 200;
+      letter-spacing: 0.05em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      transition: color 0.3s;
+    }
+
+    .display.running { color: #6ee7b7; }
+    .display.finished { color: #f87171; animation: pulse 0.8s ease-in-out infinite; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    .controls {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+
+    button {
+      border: none;
+      cursor: pointer;
+      border-radius: 50px;
+      font-size: 15px;
+      font-weight: 500;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+
+    button:active { transform: scale(0.95); }
+    button:disabled { opacity: 0.3; cursor: not-allowed; }
+
+    .btn-primary {
+      background: #ffffff;
+      color: #0f0f0f;
+      padding: 14px 36px;
+      font-size: 16px;
+      min-width: 110px;
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: #888;
+      padding: 14px 24px;
+      border: 1px solid #333;
+    }
+
+    .btn-secondary:hover:not(:disabled) { border-color: #666; color: #ccc; }
+
+    .presets {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .preset-btn {
+      background: transparent;
+      color: #888;
+      border: 1px solid #2a2a2a;
+      padding: 8px 18px;
+      font-size: 13px;
+      border-radius: 50px;
+      transition: background 0.2s, color 0.2s, border-color 0.2s;
+    }
+
+    .preset-btn:hover { background: #1e1e1e; color: #eee; border-color: #444; }
+    .preset-btn.active { background: #1e1e1e; color: #6ee7b7; border-color: #6ee7b7; }
+
+    .input-area {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .time-input {
+      width: 60px;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid #333;
+      color: #f0f0f0;
+      font-size: 18px;
+      text-align: center;
+      padding: 4px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    .time-input:focus { border-color: #6ee7b7; }
+    .time-input::-webkit-inner-spin-button { -webkit-appearance: none; }
+
+    .sep { color: #444; font-size: 20px; }
+    .label { color: #555; font-size: 12px; margin-top: 4px; }
+
+    .input-group { display: flex; flex-direction: column; align-items: center; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="display" id="display">00:00</div>
+
+    <div class="input-area" id="inputArea">
+      <div class="input-group">
+        <input class="time-input" id="inputMin" type="number" min="0" max="99" value="5" placeholder="00">
+        <span class="label">分</span>
+      </div>
+      <span class="sep">:</span>
+      <div class="input-group">
+        <input class="time-input" id="inputSec" type="number" min="0" max="59" value="0" placeholder="00">
+        <span class="label">秒</span>
+      </div>
+    </div>
+
+    <div class="presets">
+      <button class="preset-btn" data-min="1" data-sec="0">1分</button>
+      <button class="preset-btn active" data-min="5" data-sec="0">5分</button>
+      <button class="preset-btn" data-min="10" data-sec="0">10分</button>
+      <button class="preset-btn" data-min="25" data-sec="0">25分</button>
+    </div>
+
+    <div class="controls">
+      <button class="btn-secondary" id="btnReset" disabled>リセット</button>
+      <button class="btn-primary" id="btnStart">スタート</button>
+    </div>
+  </div>
+
+  <script>
+    const display = document.getElementById('display');
+    const btnStart = document.getElementById('btnStart');
+    const btnReset = document.getElementById('btnReset');
+    const inputArea = document.getElementById('inputArea');
+    const inputMin = document.getElementById('inputMin');
+    const inputSec = document.getElementById('inputSec');
+    const presetBtns = document.querySelectorAll('.preset-btn');
+
+    let totalSeconds = 0;
+    let remaining = 0;
+    let timerId = null;
+    let state = 'idle'; // idle | running | paused | finished
+
+    const beep = () => {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.3, 0.6].forEach(offset => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.frequency.value = 880;
+        osc.type = 'sine';
+        gain.gain.setValueAtTime(0.4, ctx.currentTime + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.25);
+        osc.start(ctx.currentTime + offset);
+        osc.stop(ctx.currentTime + offset + 0.25);
+      });
+    };
+
+    const format = s => {
+      const m = Math.floor(s / 60).toString().padStart(2, '0');
+      const sec = (s % 60).toString().padStart(2, '0');
+      return `${m}:${sec}`;
+    };
+
+    const getInputSeconds = () => {
+      const m = Math.max(0, parseInt(inputMin.value) || 0);
+      const s = Math.max(0, Math.min(59, parseInt(inputSec.value) || 0));
+      return m * 60 + s;
+    };
+
+    const render = () => {
+      display.textContent = format(remaining);
+      display.className = 'display';
+      if (state === 'running') display.classList.add('running');
+      if (state === 'finished') display.classList.add('finished');
+
+      btnStart.textContent = state === 'running' ? '一時停止' : state === 'paused' ? '再開' : 'スタート';
+      btnReset.disabled = state === 'idle';
+      inputArea.style.opacity = state === 'idle' ? '1' : '0.3';
+      inputArea.style.pointerEvents = state === 'idle' ? '' : 'none';
+    };
+
+    const tick = () => {
+      remaining--;
+      render();
+      if (remaining <= 0) {
+        clearInterval(timerId);
+        timerId = null;
+        state = 'finished';
+        render();
+        beep();
+      }
+    };
+
+    btnStart.addEventListener('click', () => {
+      if (state === 'idle' || state === 'finished') {
+        totalSeconds = getInputSeconds();
+        if (totalSeconds <= 0) return;
+        remaining = totalSeconds;
+        state = 'running';
+        render();
+        timerId = setInterval(tick, 1000);
+      } else if (state === 'running') {
+        clearInterval(timerId); timerId = null;
+        state = 'paused';
+        render();
+      } else if (state === 'paused') {
+        state = 'running';
+        render();
+        timerId = setInterval(tick, 1000);
+      }
+    });
+
+    btnReset.addEventListener('click', () => {
+      clearInterval(timerId); timerId = null;
+      remaining = 0;
+      state = 'idle';
+      render();
+    });
+
+    presetBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (state !== 'idle') return;
+        const m = parseInt(btn.dataset.min);
+        const s = parseInt(btn.dataset.sec);
+        inputMin.value = m;
+        inputSec.value = s;
+        presetBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    [inputMin, inputSec].forEach(el => {
+      el.addEventListener('input', () => {
+        presetBtns.forEach(b => b.classList.remove('active'));
+      });
+    });
+
+    render();
+  </script>
+</body>
+</html>
